@@ -40,6 +40,7 @@ h2 { font-size: 13px; line-height: 20px; font-weight: 600; letter-spacing: -0.00
 h3 { font-size: 11px; font-weight: 600; margin: var(--space-4) 0 var(--space-2); }
 h4 { font-size: 11px; font-weight: 500; color: var(--text-sub); margin: var(--space-3) 0 var(--space-1); }
 b { font-weight: 600; }
+small { font-size: 10px; }
 .meta { color: var(--text-sub); }
 .min-w-0 { min-width: 0; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -156,7 +157,6 @@ kbd { font: 10px var(--font-mono); opacity: .7; margin-left: 2px; }
 .field small { margin-left: 6px; font-weight: 400; color: var(--text-sub); }
 .issue-action { display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
 .issue-action .ghost { margin-left: auto; height: 24px; }
-.issue:not(:hover):not(:focus-within) .issue-action .ghost { color: var(--text-faint); }
 .current { color: var(--text-sub); text-decoration: line-through; text-decoration-color: var(--text-faint); font: 10px var(--font-mono); overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
 .token { font: 11px var(--font-mono); overflow: hidden; text-overflow: ellipsis; }
 .is-done .token { color: var(--success); }
@@ -192,7 +192,7 @@ kbd { font: 10px var(--font-mono); opacity: .7; margin-left: 2px; }
 .option .name { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .option small { display: inline; margin-left: 6px; color: var(--text-sub); }
 .option small.warn { color: var(--warning); }
-.delta { font: 10px var(--font-mono); color: var(--text-faint); }
+.delta { font: 10px var(--font-mono); color: var(--text-sub); }
 .delta.is-exact { color: var(--success); }
 .toggle { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-1) var(--space-1); color: var(--text-sub); cursor: pointer; }
 .options .hint { padding: 0 var(--space-1); }
@@ -321,7 +321,7 @@ html,body{height:auto}
 body{margin:0;width:1920px;height:1080px;position:relative;overflow:hidden;background:#141414;color:#fff;font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif}
 .guide-v,.guide-h{position:absolute;background:rgba(255,255,255,.07)}
 .guide-v{left:1370px;top:0;width:2px;height:1080px}.guide-h{top:690px;left:0;height:2px;width:1920px}
-.copy{position:absolute;left:140px;top:150px;width:900px}
+.copy{position:absolute;z-index:1;left:140px;top:150px;width:900px}
 .lockup{display:flex;align-items:center;gap:24px;font-size:40px;font-weight:600;letter-spacing:-.02em}
 h1{font-size:104px;line-height:108px;font-weight:600;letter-spacing:-.04em;margin:96px 0 0}
 h1 em{font-style:normal;color:#2BD57F}
@@ -347,7 +347,9 @@ h1 em{font-style:normal;color:#2BD57F}
   <section class="scanbar"><div class="seg"><button aria-pressed="true">Selection</button><button>Page</button></div>
     <span class="meta live" data-on>Live · 1 selected</span></section>
   <main class="content"><div class="list">
-    <div class="card"><div class="card-head is-static"><span class="title">Button / Primary</span><span class="path">Checkout</span></div><div class="issue"><div class="issue-main"><span class="field">Fill</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><span class="value"><i class="swatch" style="background-color:#3B82F6"></i>#3B82F6</span><span class="suggest"><span class="token">color/brand/primary</span> <span class="go">Bind</span></span></div></div><div class="issue"><div class="issue-main"><span class="field">Padding left</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><span class="value">14</span><span class="suggest"><span class="token">space/inline/md</span> <span class="go">Bind</span></span></div></div><div class="issue is-done"><div class="issue-main"><span class="field">Radius top left</span><span class="badge" data-tone="success">Token</span></div><div class="issue-action"><span class="value">8</span><span class="token">→ radius/control</span></div></div></div><div class="card"><div class="card-head is-static"><span class="title">Card</span><span class="path">Checkout</span></div><div class="issue"><div class="issue-main"><span class="field">Fill</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><span class="value"><i class="swatch" style="background-color:#F5F5F7"></i>#F5F5F7</span><span class="suggest"><span class="token">color/surface/subtle</span> <span class="go">Bind</span></span></div></div><div class="issue"><div class="issue-main"><span class="field">Gap</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><span class="value">16</span><span class="suggest"><span class="token">space/stack/md</span> <span class="go">Bind</span></span></div></div><div class="issue"><div class="issue-main"><span class="field">Stroke width</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><span class="value">1</span><span class="suggest"><span class="token">border/hairline</span> <span class="go">Bind</span></span></div></div></div><div class="card"><div class="card-head is-static"><span class="title">Heading</span><span class="path">Checkout</span></div><div class="issue"><div class="issue-main"><span class="field">Text style</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><span class="value">Inter 24 / 32</span><span class="suggest"><span class="token">heading/md</span> <span class="go">Bind</span></span></div></div></div>
+    <div class="card"><div class="card-head is-static"><span class="title">Button / Primary</span><span class="path is-plain">Checkout</span></div><div class="issue"><div class="issue-main"><span class="field">Fill</span><span class="value"><i class="swatch" style="background-color:#3B82F6"></i>#3B82F6</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><button class="suggest"><span class="token">color/brand/primary</span><span class="go">Bind</span></button><span class="spacer"></span><button class="ghost">Other…</button></div></div><div class="issue"><div class="issue-main"><span class="field">Padding left</span><span class="value">14 px</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><button class="suggest"><span class="token">space/inline/md</span><span class="go">Bind</span></button><span class="spacer"></span><button class="ghost">Other…</button></div></div><div class="issue is-done"><div class="issue-main"><span class="field">Radius top left</span><span class="value">8 px</span><span class="badge" data-tone="success"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-7"/></svg>Bound</span></div><div class="issue-action"><span class="token">radius/control</span></div></div></div>
+    <div class="card"><div class="card-head is-static"><span class="title">Card</span><span class="path is-plain">Checkout</span></div><div class="issue"><div class="issue-main"><span class="field">Fill</span><span class="value"><i class="swatch" style="background-color:#F5F5F7"></i>#F5F5F7</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><button class="suggest"><span class="token">color/surface/subtle</span><span class="go">Bind</span></button><span class="spacer"></span><button class="ghost">Other…</button></div></div><div class="issue"><div class="issue-main"><span class="field">Gap</span><span class="value">16 px</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><button class="suggest"><span class="token">space/stack/md</span><span class="go">Bind</span></button><span class="spacer"></span><button class="ghost">Other…</button></div></div><div class="issue"><div class="issue-main"><span class="field">Stroke width</span><span class="value">1 px</span><span class="badge" data-tone="danger">Raw value</span></div><div class="issue-action"><button class="suggest"><span class="token">border/hairline</span><span class="go">Bind</span></button><span class="spacer"></span><button class="ghost">Other…</button></div></div></div>
+    <div class="card"><div class="card-head is-static"><span class="title">Heading</span><span class="path is-plain">Checkout</span></div><div class="issue"><div class="issue-main"><span class="field">Text style</span><span class="value is-type"><i class="glyph">Ag</i>Inter Semi Bold · 24/32</span><span class="badge" data-tone="danger">No style</span></div><div class="issue-action"><button class="suggest"><span class="token">Heading/Medium</span><span class="go">Apply</span></button><span class="spacer"></span><button class="ghost">Other…</button></div></div></div>
   </div></main>
 </div></div>
 </body>
