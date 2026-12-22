@@ -7,7 +7,7 @@ import {allowed, detect} from '../src/engine/property-detector';
 import {resolve} from '../src/engine/resolver';
 import {scan} from '../src/plugin/scanner';
 import {candidates} from '../src/plugin/variables';
-import {coverage, defaults, equalValue, formatValue, groups, IGNORE_KEY, merge, migrate} from '../src/shared/model';
+import {coverage, defaults, equalValue, formatValue, groups, IGNORE_KEY, merge, migrate, plural, settle} from '../src/shared/model';
 import type {Property, Row, Settings} from '../src/shared/model';
 
 const settings: Settings = {
@@ -441,6 +441,16 @@ test('ignored properties stay out of coverage', () => {
   assert.equal(s.ignored, 1);
   assert.equal(s.eligible, 2);
   assert.equal(s.actionable, 1);
+});
+test('undone bindings lose their bound label', () => {
+  const r = (key: string, status: string) => ({key, status}) as unknown as Row;
+  const done = settle(new Map(), new Map([['a', 'bg/surface'], ['b', 'space/sm']]),
+      [r('a', 'Valid Semantic Token'), r('b', 'Valid Semantic Token')]);
+  assert.deepEqual([...done], [['a', 'bg/surface'], ['b', 'space/sm']]);
+  assert.deepEqual([...settle(done, new Map(), [r('a', 'Missing Token')])], [['b', 'space/sm']]);
+});
+test('notices pluralize properties and layers', () => {
+  assert.deepEqual([plural(1, 'property'), plural(5, 'property'), plural(2, 'layer')], ['1 property', '5 properties', '2 layers']);
 });
 test('patches replace rows in place', () => {
   const r = (key: string) => ({key} as Row);

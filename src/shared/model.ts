@@ -121,6 +121,15 @@ export function merge(rows: Row[], drop: Set<string>, fresh: Row[]) {
   kept.splice(at < 0 ? kept.length : Math.min(at, kept.length), 0, ...fresh);
   return kept;
 }
+/** Labels of freshly bound rows. A row that turns into an issue again, for example after an undo, loses its label. */
+export function settle(done: ReadonlyMap<string, string>, applied: ReadonlyMap<string, string>, fresh: Row[]) {
+  const next = new Map(done);
+  for (const r of fresh) if (r.ignored || r.status !== 'Valid Semantic Token') next.delete(r.key);
+  for (const [key, name] of applied) next.set(key, name);
+  return next;
+}
+export const plural = (n: number, word: string) =>
+    n + ' ' + (n === 1 ? word : word.endsWith('y') ? word.slice(0, -1) + 'ies' : word + 's');
 /** Opacity is a percentage, like Figma's opacity variables; other numbers are pixels. */
 export type Unit = 'px'|'%';
 export const unitFor = (category?: string): Unit => category === 'Opacity' ? '%' : 'px';

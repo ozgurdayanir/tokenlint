@@ -1,7 +1,7 @@
 import {allowed, ancestry} from '../engine/property-detector';
 import {type Suggestion, valueSuggestions} from '../engine/suggestion-engine';
 import type {Command, Event, Scope} from '../shared/messages';
-import {type Audit, type Collection, defaults, equalValue, merge, migrate, propId, type Row, type Settings} from '../shared/model';
+import {type Audit, type Collection, defaults, equalValue, merge, migrate, plural, propId, type Row, type Settings} from '../shared/model';
 import {buildReport, type PagedRow, rawKey, type ReportScope} from '../shared/report';
 
 import {bindAny, readTarget} from './binding-service';
@@ -48,7 +48,6 @@ function source(row: Row) {
   }
   return pools.get(type)!;
 }
-const plural = (n: number, word: string) => n + ' ' + word + (n === 1 ? '' : 's');
 const onPage = (n: BaseNode|null): n is SceneNode =>
     !!n && 'visible' in n && !n.removed && ancestry(n).includes(figma.currentPage);
 const inScope = (n: BaseNode) => ancestry(n).some(a => rootIds.has(a.id));
@@ -192,7 +191,8 @@ async function patch(ids: string[], opts: {created?: string[]; applied?: string[
   const gen = generation;
   const known = new Set(audit.rows.map(r => r.node));
   const removed = new Set<string>(), fresh: Row[] = [], touched = new Set<string>();
-  for (const id of new Set(ids)) {
+  const queue = new Set(ids);
+  for (const id of queue) {
     const n = await figma.getNodeByIdAsync(id);
     if (!onPage(n) || !allowed(ancestry(n), settings)) {
       removed.add(id);
@@ -200,6 +200,9 @@ async function patch(ids: string[], opts: {created?: string[]; applied?: string[
     }
     // Ignore edits to layers outside the audit unless they sit in its scope.
     if (!known.has(id) && !inScope(n)) continue;
+    // A layer ignore covers its children, so toggling it (also by undo) refreshes them too.
+    if (audit && audit.rows.some(r => r.ignoreOwner === id) !== !!readIgnore(n).layer)
+      for (const r of audit.rows) if ((r.trail ?? []).includes(id)) queue.add(r.node);
     touched.add(id);
     fresh.push(...(await inspect(n, settings)).rows);
   }

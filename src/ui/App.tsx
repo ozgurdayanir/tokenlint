@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {Suggestion} from '../engine/suggestion-engine';
 import type {Command, Event, Scope} from '../shared/messages';
-import {type Audit, formatValue, merge} from '../shared/model';
+import {type Audit, formatValue, merge, settle} from '../shared/model';
 import {type Actions, AuditView, type BulkItem, type BulkKind} from './Audit';
 import {Onboarding} from './Onboarding';
 import {Picker} from './Picker';
@@ -105,12 +105,10 @@ function App() {
           break;
         case 'patch': {
           setAudit(a => a && {...a, rows: merge(a.rows, new Set(m.drop), m.rows)});
+          // Read the names now: React may run the updater after pending is cleared.
+          const names = new Map(m.applied.map(key => [key, pending.current.get(key) ?? 'Token']));
+          setDone(previous => settle(previous, names, m.rows));
           if (m.applied.length) {
-            setDone(previous => {
-              const next = new Map(previous);
-              for (const key of m.applied) next.set(key, pending.current.get(key) ?? 'Token');
-              return next;
-            });
             pending.current.clear();
             setPicker(null);
             setConfirm(null);

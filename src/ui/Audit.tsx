@@ -245,7 +245,9 @@ function IssueRow({row: r, label, sub, suggestions, done, selected, canBind, act
           <span className="token">{exact.name}</span><span className="go">{r.group === 'Typography' ? 'Apply' : 'Bind'}</span>
         </button> : list?.length ? <button className="suggest is-soft" onClick={stop(() => actions.pick(r.key))}>
           {list[0].match === 'exact' ? list.length + ' exact matches' : 'Closest: ' + list[0].name + ' (' + list[0].explanation + ')'}
-        </button> : null)}
+        </button> : list && <span className="meta" title="Nothing in your semantic collections is close to this value.">
+          {r.group === 'Typography' ? 'No style nearby' : 'No token nearby'}
+        </span>)}
         <span className="spacer"/>
         <button className="ghost reveal" onClick={stop(() => actions.ignore([r.key], 'property', true))}
           title="Mark as intentional. Stored in the file for everyone.">Ignore</button>

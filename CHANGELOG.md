@@ -5,6 +5,9 @@
 - Added the TokenLint logo: a raw value (dashed ring) snapping onto a token (green dot) where the guides cross. Source in `assets/logo.svg`, 128 px plugin icon in `assets/icon-128.png`.
 - Added a three-step tour: lint live, fix in one click, point it at your tokens. It opens before setup on first run and any time from the help button in the header.
 - Raised the contrast of the Other… and Choose token… buttons and of the difference values in the token picker, set small labels to 10 px, and gave the tour's sample suggestion the same border as the real one.
+- Fixed the panel after an undo: undone bindings are listed as issues again, and undoing a layer ignore restores its children.
+- Issues without a close match now say "No token nearby" instead of leaving the suggestion empty.
+- Fixed bound rows showing "Token" instead of the token name, and "propertys" in notices.
 
 ## 0.7.0
 
