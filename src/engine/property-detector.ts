@@ -1,4 +1,4 @@
-import type {Category, Field, Group, Property, Settings} from '../shared/model';
+import type {Category, Field, Group, Property, Settings, Typo} from '../shared/model';
 const corners =
     ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'] as const;
 const dimensions = ['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight'] as const;
@@ -33,10 +33,66 @@ function fixedAxis(n: SceneNode, horizontal: boolean) {
   }
   return true;
 }
+type TypeSource = {
+  fontName: FontName; fontSize: number; lineHeight: LineHeight; letterSpacing: LetterSpacing;
+  textCase: TextCase; textDecoration: TextDecoration
+};
+const round = (v: number) => Number(v.toFixed(2));
+/** Normalized appearance of a text segment or a text style. */
+export function typoOf(t: TypeSource): Typo {
+  const lh = t.lineHeight.unit === 'AUTO' ? 'auto' :
+      round(t.lineHeight.value) + (t.lineHeight.unit === 'PERCENT' ? '%' : '');
+  const ls = round(t.letterSpacing.value) === 0 ? '0' :
+      round(t.letterSpacing.value) + (t.letterSpacing.unit === 'PERCENT' ? '%' : 'px');
+  return {
+    family: t.fontName.family, style: t.fontName.style, size: t.fontSize, lineHeight: String(lh),
+    letterSpacing: ls, textCase: t.textCase, decoration: t.textDecoration
+  };
+}
+const segmentFields = ['textStyleId', 'fontName', 'fontSize', 'lineHeight', 'letterSpacing', 'textCase',
+  'textDecoration', 'boundVariables'] as const;
+/**
+ * One property per distinct typography in a text layer: ranges sharing a text
+ * style, or sharing the same raw appearance, form one group. Applying a style
+ * then targets exactly those ranges and leaves the rest of the text alone.
+ */
+function typography(n: TextNode, props: Property[]) {
+  if (!n.characters.length) return 0;
+  let segments;
+  try {
+    segments = n.getStyledTextSegments([...segmentFields]);
+  } catch {
+    return 1;
+  }
+  const found = new Map<string, Property>();
+  for (const seg of segments) {
+    const value = typoOf(seg);
+    const style = seg.textStyleId || undefined;
+    const variables = !style && !!seg.boundVariables?.fontSize && !!seg.boundVariables?.fontFamily;
+    const k = style ? 'style:' + style : (variables ? 'var:' : 'raw:') + JSON.stringify(value);
+    const existing = found.get(k);
+    if (existing) {
+      existing.ranges!.push([seg.start, seg.end]);
+      continue;
+    }
+    found.set(k, {
+      field: 'textStyle', category: 'Typography', group: 'Typography', value, binding: style,
+      variables: variables || undefined, ranges: [[seg.start, seg.end]], fingerprint: ''
+    });
+  }
+  const list = [...found.values()];
+  list.forEach((p, i) => {
+    if (list.length > 1) p.index = i;
+    p.fingerprint = JSON.stringify([n.characters.length, p.ranges, p.value, p.binding ?? '']);
+    props.push(p);
+  });
+  return 0;
+}
 export function detect(n: SceneNode, s: Settings) {
   const props: Property[] = [];
   let unsupported = 0;
-  function numeric(field: Exclude<Field, 'fills'|'strokes'>, group: Exclude<Group, 'Color'>) {
+  function numeric(field: Exclude<Field, 'fills'|'strokes'|'textStyle'|'opacity'>, group: Exclude<Group, 'Color'|'Typography'|'Opacity'>,
+      category: Category = group === 'Stroke' ? 'Stroke Width' : group as Category, binding?: string) {
     if (!(field in n)) return;
     const value: unknown = Reflect.get(n, field);
     if (value == null) return;
@@ -46,10 +102,10 @@ export function detect(n: SceneNode, s: Settings) {
     }
     props.push({
       field,
-      category: group,
+      category,
       group,
       value,
-      binding: n.boundVariables?.[field]?.id,
+      binding: binding ?? n.boundVariables?.[field]?.id,
       fingerprint: String(value)
     });
   }
@@ -92,6 +148,7 @@ export function detect(n: SceneNode, s: Settings) {
         });
       });
     }
+  if (s.groups.includes('Typography') && n.type === 'TEXT') unsupported += typography(n, props);
   if (s.groups.includes('Spacing') && 'layoutMode' in n &&
       (n.layoutMode === 'HORIZONTAL' || n.layoutMode === 'VERTICAL')) {
     for (const f of ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'] as const)
@@ -108,6 +165,25 @@ export function detect(n: SceneNode, s: Settings) {
     if (participating >= 2 && n.layoutWrap === 'WRAP' &&
         n.counterAxisAlignContent !== 'SPACE_BETWEEN')
       numeric('counterAxisSpacing', 'Spacing');
+  }
+  if (s.groups.includes('Stroke') && 'strokes' in n && Array.isArray(n.strokes) &&
+      n.strokes.some(p => p.visible !== false) && n.strokeWeight !== 0) {
+    const sides = ['strokeTopWeight', 'strokeRightWeight', 'strokeBottomWeight', 'strokeLeftWeight'] as const;
+    if (typeof n.strokeWeight === 'number') {
+      // Binding strokeWeight may be reported on the four sides instead; one shared id counts as bound.
+      const ids = sides.map(f => n.boundVariables?.[f]?.id);
+      const shared = ids[0] && ids.every(id => id === ids[0]) ? ids[0] : undefined;
+      numeric('strokeWeight', 'Stroke', 'Stroke Width', n.boundVariables?.strokeWeight?.id ?? shared);
+    } else if (sides[0] in n) {
+      for (const f of sides) if (((n as FrameNode)[f]) > 0) numeric(f, 'Stroke');
+    } else unsupported++;
+  }
+  // Only non-default opacity is a decision worth tokenizing; 100 % is the absence of one.
+  if (s.groups.includes('Opacity') && 'opacity' in n && (n.opacity !== 1 || n.boundVariables?.opacity)) {
+    props.push({
+      field: 'opacity', category: 'Opacity', group: 'Opacity', value: Number((n.opacity * 100).toFixed(2)),
+      binding: n.boundVariables?.opacity?.id, fingerprint: String(n.opacity)
+    });
   }
   if (s.groups.includes('Radius')) {
     for (const f of corners) numeric(f, 'Radius');

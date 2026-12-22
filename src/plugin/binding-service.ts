@@ -6,6 +6,7 @@ import type {Row, Settings} from '../shared/model';
 import {equalValue} from '../shared/model';
 
 import {defaultMode, lookup, metadata} from './variables';
+import {typoOf} from '../engine/property-detector';
 
 export function readTarget(n: SceneNode, row: Row, settings: Settings) {
   const chain = ancestry(n);
@@ -18,8 +19,8 @@ export function readTarget(n: SceneNode, row: Row, settings: Settings) {
 type Apply = Extract<Command, {type: 'apply'}>;
 type Confirmation = Extract<Event, {type: 'confirm'}>;
 export async function bind(
-    row: Row, n: SceneNode, msg: Apply, settings: Settings,
-    checkActive: () => void): Promise<Confirmation|null> {
+    row: Row, n: SceneNode, msg: Apply, settings: Settings, checkActive: () => void,
+    commit = true): Promise<Confirmation|null> {
   const v = await lookup(msg.id);
   if (!v) throw Error('Variable is unavailable.');
   const meta = await metadata(v);
@@ -54,10 +55,55 @@ export async function bind(
       n.strokes = copy;
     else
       throw Error('Unsupported paint target.');
-  } else
+  } else if (field !== 'textStyle')
     n.setBoundVariable(field, v);
+  else
+    throw Error('Text uses text styles, not variables.');
   if (readTarget(n, row, settings)?.binding !== v.id)
     throw Error('Binding could not be verified. Check the layer and scan again.');
-  figma.commitUndo();
+  // Bulk writes commit once at the end so a single Undo reverts the batch.
+  if (commit) figma.commitUndo();
   return null;
+}
+
+/**
+ * Applies a text style to the ranges of one typography group. Same contract as
+ * bind(): re-read the live text, confirm a value change, write, then verify.
+ */
+export async function bindTextStyle(
+    row: Row, n: SceneNode, msg: Apply, settings: Settings, checkActive: () => void,
+    commit = true): Promise<Confirmation|null> {
+  const style = await figma.getStyleByIdAsync(msg.id);
+  if (!style || style.type !== 'TEXT') throw Error('Text style is unavailable.');
+  checkActive();
+  if (n.type !== 'TEXT') throw Error('This layer is no longer text.');
+  const live = readTarget(n, row, settings);
+  if (!live || live.fingerprint !== row.fingerprint || !live.ranges)
+    throw Error('This text changed. Check again.');
+  if (n.hasMissingFont) throw Error('This text uses a missing font. Install it or replace it first.');
+  const text = style as TextStyle;
+  const after = typoOf(text);
+  const proof = confirmation(row.key, style.id, live.value, after, live.fingerprint);
+  if (proof && proof !== msg.confirmation) {
+    return {type: 'confirm', key: row.key, id: style.id, before: live.value, after, confirmation: proof};
+  }
+  const fonts = new Map<string, FontName>([[JSON.stringify(text.fontName), text.fontName]]);
+  for (const seg of n.getStyledTextSegments(['fontName'])) fonts.set(JSON.stringify(seg.fontName), seg.fontName);
+  try {
+    await Promise.all([...fonts.values()].map(f => figma.loadFontAsync(f)));
+  } catch {
+    throw Error('The font ' + text.fontName.family + ' ' + text.fontName.style + ' is not available.');
+  }
+  checkActive();
+  for (const [start, end] of live.ranges) await n.setRangeTextStyleIdAsync(start, end, style.id);
+  if (live.ranges.some(([start, end]) => n.getRangeTextStyleId(start, end) !== style.id))
+    throw Error('Text style could not be verified. Check the layer and try again.');
+  if (commit) figma.commitUndo();
+  return null;
+}
+
+/** Writes a variable or a text style, depending on the property. */
+export function bindAny(row: Row, n: SceneNode, msg: Apply, settings: Settings, checkActive: () => void, commit = true) {
+  return row.group === 'Typography' ? bindTextStyle(row, n, msg, settings, checkActive, commit) :
+                                      bind(row, n, msg, settings, checkActive, commit);
 }

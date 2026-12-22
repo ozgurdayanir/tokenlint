@@ -1,6 +1,6 @@
 {
   "name": "tokenlint",
-  "version": "0.1.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Audit, validate, and bind design tokens directly in Figma.",

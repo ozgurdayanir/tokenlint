@@ -1,15 +1,33 @@
 import {classify} from '../engine/compatibility';
 import {allowed, ancestry, detect} from '../engine/property-detector';
 import {resolve} from '../engine/resolver';
-import type {Audit, Row, Settings} from '../shared/model';
+import {type Audit, IGNORE_KEY, type Ignore, parseIgnore, propId, type Row, type Settings} from '../shared/model';
 
 import {defaultMode, lookup, metadata} from './variables';
 
+export function readIgnore(n: BaseNode): Ignore {
+  return typeof (n as Partial<SceneNode>).getPluginData === 'function' ?
+      parseIgnore((n as SceneNode).getPluginData(IGNORE_KEY)) : {};
+}
+export function writeIgnore(n: SceneNode, data: Ignore) {
+  const props = [...new Set(data.props ?? [])];
+  n.setPluginData(IGNORE_KEY, data.layer || props.length ? JSON.stringify({layer: !!data.layer, props}) : '');
+}
 function scanServices() {
+  const ignores = new Map<string, Ignore>();
   const variables = new Map<string, Promise<Variable|null>>();
   const metadataByVariable = new Map<string, ReturnType<typeof metadata>>();
   const modes = new Map<string, ReturnType<typeof defaultMode>>();
+  const styles = new Map<string, Promise<BaseStyle|null>>();
   return {
+    ignore(n: BaseNode) {
+      if (!ignores.has(n.id)) ignores.set(n.id, readIgnore(n));
+      return ignores.get(n.id)!;
+    },
+    style(id: string) {
+      if (!styles.has(id)) styles.set(id, figma.getStyleByIdAsync(id).catch(() => null));
+      return styles.get(id)!;
+    },
     variable(id: string) {
       if (!variables.has(id)) variables.set(id, lookup(id));
       return variables.get(id)!;
@@ -30,16 +48,28 @@ export async function inspect(n: SceneNode, s: Settings, services = scanServices
   const rows: Row[] = [];
   const path = chain.slice(1).reverse().map(x => x.name).join(' / ');
   const editable = !chain.some(x => 'locked' in x && x.locked);
+  const trail = chain.slice(1).filter(x => x.type !== 'PAGE').map(x => x.id);
+  const owner = chain.find(x => x.type !== 'PAGE' && services.ignore(x).layer);
+  const own = services.ignore(n).props ?? [];
   for (const p of props) {
     let effective = p.value;
-    let variable: Variable|null = null, status: Row['status'] = 'Unverified';
-    try {
-      variable = p.binding ? await services.variable(p.binding) : null;
-      const meta = variable ? await services.metadata(variable) : null;
-      const value = variable ? await resolve(variable, n, services.variable, services.mode) : null;
-      effective = value ?? p.value;
-      status = classify(p, meta, s, value !== null);
-    } catch { /* Keep the observation unverified. */
+    let variable: {name: string}|null = null, status: Row['status'] = 'Unverified';
+    if (p.group === 'Typography') {
+      // A text style, or font family and size bound to variables, count as tokenized.
+      const style = p.binding ? await services.style(p.binding) : null;
+      status = p.binding ? (style?.type === 'TEXT' ? 'Valid Semantic Token' : 'Unverified') :
+          p.variables ? 'Valid Semantic Token' : 'Missing Token';
+      variable = style ? {name: style.name} : p.variables ? {name: 'Variables'} : null;
+    } else {
+      try {
+        const bound = p.binding ? await services.variable(p.binding) : null;
+        variable = bound;
+        const meta = bound ? await services.metadata(bound) : null;
+        const value = bound ? await resolve(bound, n, services.variable, services.mode) : null;
+        effective = value ?? p.value;
+        status = classify(p, meta, s, value !== null);
+      } catch { /* Keep the observation unverified. */
+      }
     }
     rows.push({
       ...p,
@@ -50,7 +80,10 @@ export async function inspect(n: SceneNode, s: Settings, services = scanServices
       path,
       status,
       variable: variable?.name,
-      editable
+      editable,
+      trail,
+      ...(owner ? {ignored: 'layer' as const, ignoreOwner: owner.id} :
+          own.includes(propId(p)) ? {ignored: 'property' as const} : {})
     });
   }
   return {rows, unsupported};

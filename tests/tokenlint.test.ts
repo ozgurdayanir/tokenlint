@@ -7,11 +7,12 @@ import {allowed, detect} from '../src/engine/property-detector';
 import {resolve} from '../src/engine/resolver';
 import {scan} from '../src/plugin/scanner';
 import {candidates} from '../src/plugin/variables';
-import {coverage, defaults, equalValue} from '../src/shared/model';
+import {coverage, defaults, equalValue, formatValue, groups, IGNORE_KEY, merge, migrate} from '../src/shared/model';
 import type {Property, Row, Settings} from '../src/shared/model';
 
 const settings: Settings = {
   ...defaults,
+  groups: [...groups],
   roles: {sem: 'Semantic', base: 'Primitive'},
   mappings: [{prefix: 'layout/gap', category: 'Spacing', collection: 'sem'}]
 };
@@ -390,3 +391,252 @@ test(
     () => assert.ok(!fields(fixture({
                        children: [{visible: true}, {visible: true, layoutPositioning: 'ABSOLUTE'}]
                      })).includes('itemSpacing')));
+
+import {certain, snapTarget, valueSuggestions} from '../src/engine/suggestion-engine';
+import type {Candidate} from '../src/shared/model';
+const option = (id: string, value: Candidate['value'], compatibility: Candidate['compatibility'] = 'compatible') =>
+    ({id, name: id, collection: 'Semantic', category: 'Spacing', compatibility, value} as Candidate);
+test('exact matches rank first and hide approximate ones', () => {
+  const s = valueSuggestions.suggest({value: 16}, [option('lg', 24), option('md', 16), option('md-2', 17)]);
+  assert.deepEqual(s.map(x => [x.id, x.match]), [['md', 'exact']]);
+  assert.equal(certain(s)?.id, 'md');
+});
+test('ambiguous exact matches are never certain', () => {
+  const s = valueSuggestions.suggest({value: 16}, [option('a', 16), option('b', 16)]);
+  assert.equal(s.length, 2);
+  assert.equal(certain(s), null);
+});
+test('suggestions skip incompatible, current and distant candidates', () => {
+  assert.deepEqual(valueSuggestions.suggest({value: 16, binding: 'cur'},
+      [option('cur', 16), option('wrong', 16, 'unknown'), option('far', 64)]), []);
+  const near = valueSuggestions.suggest({value: 16}, [option('sm', 12), option('md', 18)]);
+  assert.deepEqual(near.map(x => [x.id, x.match, x.explanation]), [['md', 'approximate', '+2 px'], ['sm', 'approximate', '-4 px']]);
+  assert.equal(certain(near), null);
+});
+test('color suggestions compare alpha', () => {
+  const red = {r: 1, g: 0, b: 0, a: 1};
+  const s = valueSuggestions.suggest({value: red}, [option('half', {...red, a: .5}), option('red', red)]);
+  assert.deepEqual(s.map(x => x.id), ['red']);
+});
+test('bulk writes defer undo commit to the caller', async () => {
+  const {row, n, msg, undo} = bindingFixture(true);
+  assert.equal(await bind(row, n, msg, settings, () => {}, false), null);
+  assert.equal(undo(), 0);
+});
+
+test('size is opt-in and stored settings migrate once', () => {
+  assert.ok(!defaults.groups.includes('Size'));
+  const old = {...defaults, groups: [...groups], schema: undefined};
+  assert.deepEqual(migrate(old)?.groups, ['Color', 'Typography', 'Spacing', 'Radius', 'Stroke', 'Opacity']);
+  assert.deepEqual(migrate({...defaults, groups: ['Color'], schema: 3})?.groups, ['Color', 'Stroke', 'Opacity']);
+  const chosen = {...defaults, groups: [...groups], schema: 4};
+  assert.equal(migrate(chosen), chosen);
+  assert.equal(migrate(undefined), undefined);
+});
+test('ignored properties stay out of coverage', () => {
+  const rows = ['Valid Semantic Token', 'Missing Token', 'Missing Token'].map(
+      (status, i) => ({...property, status, key: String(i), editable: true, ignored: i === 2 ? 'property' : undefined} as Row));
+  const s = coverage({layers: 1, unsupported: 0, rows});
+  assert.equal(s.percentage, 50);
+  assert.equal(s.ignored, 1);
+  assert.equal(s.eligible, 2);
+  assert.equal(s.actionable, 1);
+});
+test('patches replace rows in place', () => {
+  const r = (key: string) => ({key} as Row);
+  assert.deepEqual(merge([r('a'), r('b'), r('c')], new Set(['b']), [r('b2'), r('b3')]).map(x => x.key),
+      ['a', 'b2', 'b3', 'c']);
+  assert.deepEqual(merge([r('a')], new Set(), [r('n')]).map(x => x.key), ['a', 'n']);
+});
+import {inspect} from '../src/plugin/scanner';
+function withData(node: SceneNode, data: Record<string, string>) {
+  return Object.assign(node, {getPluginData: (k: string) => data[k] ?? ''});
+}
+test('property and layer ignores come from plugin data', async () => {
+  const page = {id: 'page', type: 'PAGE', name: 'P', parent: null};
+  const group = withData(fixture({id: 'g', type: 'GROUP', parent: page}), {[IGNORE_KEY]: '{"layer":true}'});
+  const inner = withData(fixture({id: 'inner', parent: group}), {});
+  const own = withData(fixture({id: 'own', parent: page}), {[IGNORE_KEY]: '{"props":["paddingTop"]}'});
+  const a = (await inspect(inner, settings)).rows;
+  assert.ok(a.every(r => r.ignored === 'layer' && r.ignoreOwner === 'g'));
+  assert.deepEqual(a[0].trail, ['g']);
+  const b = (await inspect(own, settings)).rows;
+  assert.deepEqual(b.filter(r => r.ignored).map(r => r.field), ['paddingTop']);
+});
+
+test('snap picks the single nearest token within a tight range', () => {
+  const near = valueSuggestions.suggest({value: 15}, [option('md', 16), option('lg', 24)]);
+  assert.equal(snapTarget(15, near)?.id, 'md');
+  // 20 is within suggestion range of 24 (+4) but beyond 10 % for a snap.
+  assert.equal(snapTarget(20, valueSuggestions.suggest({value: 20}, [option('lg', 24)])), null);
+  // Equidistant tokens are ambiguous.
+  assert.equal(snapTarget(14, valueSuggestions.suggest({value: 14}, [option('sm', 12), option('md', 16)])), null);
+  // Exact matches are binds, not snaps.
+  assert.equal(snapTarget(16, valueSuggestions.suggest({value: 16}, [option('md', 16)])), null);
+});
+test('color snap only for barely visible shifts', () => {
+  const brand = {r: 13 / 255, g: 153 / 255, b: 1, a: 1};
+  const off = {...brand, b: 254 / 255}, far = {...brand, g: 120 / 255};
+  assert.equal(snapTarget(off, valueSuggestions.suggest({value: off}, [option('brand', brand)]))?.id, 'brand');
+  assert.equal(snapTarget(far, valueSuggestions.suggest({value: far}, [option('brand', brand)])), null);
+});
+
+import {typoOf} from '../src/engine/property-detector';
+import {bindTextStyle} from '../src/plugin/binding-service';
+const font = (style = 'Regular', size = 16, extra: Record<string, unknown> = {}) => ({
+  fontName: {family: 'Inter', style}, fontSize: size, lineHeight: {unit: 'PIXELS', value: 24},
+  letterSpacing: {unit: 'PERCENT', value: 0}, textCase: 'ORIGINAL', textDecoration: 'NONE', ...extra
+});
+function textNode(segments: Record<string, unknown>[], extra: Record<string, unknown> = {}) {
+  const page = {id: 'page', type: 'PAGE', name: 'P', parent: null};
+  const chars = segments.reduce((n, s) => n + (s.end as number) - (s.start as number), 0);
+  const n = {
+    type: 'TEXT', id: 't', name: 'Label', visible: true, parent: page, characters: 'x'.repeat(chars),
+    hasMissingFont: false, fills: [], strokes: [], strokeWeight: 0,
+    getStyledTextSegments: () => segments.map(s => ({...s})),
+    getPluginData: () => '', ...extra
+  };
+  return n as unknown as SceneNode;
+}
+test('typography normalizes units and compares exactly', () => {
+  const t = typoOf(font() as never);
+  assert.equal(formatValue(t), 'Inter Regular · 16/24');
+  assert.ok(equalValue(t, typoOf(font() as never)));
+  assert.ok(!equalValue(t, typoOf(font('Regular', 16, {textCase: 'UPPER'}) as never)));
+});
+test('text ranges group by style or raw appearance', () => {
+  const n = textNode([
+    {start: 0, end: 5, textStyleId: 'S:body', ...font()},
+    {start: 5, end: 9, textStyleId: '', ...font('Bold')},
+    {start: 9, end: 12, textStyleId: 'S:body', ...font()},
+    {start: 12, end: 14, textStyleId: '', ...font('Bold')}
+  ]);
+  const props = detect(n, settings).props.filter(p => p.group === 'Typography');
+  assert.deepEqual(props.map(p => [p.binding, p.ranges, p.index]), [
+    ['S:body', [[0, 5], [9, 12]], 0], [undefined, [[5, 9], [12, 14]], 1]
+  ]);
+});
+test('typography statuses: style, variables, raw and missing style', async () => {
+  Object.assign(globalThis, {figma: {getStyleByIdAsync: async (id: string) => id === 'S:ok' ? {type: 'TEXT', name: 'Body'} : null}});
+  const status = async (seg: Record<string, unknown>) =>
+      (await inspect(textNode([{start: 0, end: 3, ...font(), ...seg}]), settings)).rows.find(r => r.group === 'Typography')!;
+  assert.equal((await status({textStyleId: 'S:ok'})).status, 'Valid Semantic Token');
+  assert.equal((await status({textStyleId: 'S:gone'})).status, 'Unverified');
+  assert.equal((await status({textStyleId: '', boundVariables: {fontSize: {}, fontFamily: {}}})).status, 'Valid Semantic Token');
+  assert.equal((await status({textStyleId: ''})).status, 'Missing Token');
+});
+test('typography never snaps and only suggests within the same font', () => {
+  const t = typoOf(font() as never);
+  const s = valueSuggestions.suggest({value: t}, [
+    {...option('h', 0), value: typoOf(font('Regular', 17) as never)},
+    {...option('b', 0), value: typoOf(font('Bold', 16) as never)}
+  ]);
+  assert.deepEqual(s.map(x => [x.id, x.match]), [['h', 'approximate']]);
+  assert.equal(snapTarget(t, s), null);
+});
+test('text style applies to its ranges only, after confirmation when the look changes', async () => {
+  const applied: [number, number, string][] = [];
+  let undo = 0;
+  const styles: Record<string, unknown> = {
+    'S:same': {id: 'S:same', type: 'TEXT', ...font('Bold')},
+    'S:big': {id: 'S:big', type: 'TEXT', ...font('Bold', 20)}
+  };
+  Object.assign(globalThis, {figma: {
+    getStyleByIdAsync: async (id: string) => styles[id] ?? null, loadFontAsync: async () => {},
+    commitUndo: () => undo++, currentPage: null
+  }});
+  const segs = [{start: 0, end: 4, textStyleId: 'S:body', ...font()}, {start: 4, end: 8, textStyleId: '', ...font('Bold')}];
+  const n = textNode(segs, {
+    setRangeTextStyleIdAsync: async (a: number, b: number, id: string) => { applied.push([a, b, id]); },
+    getRangeTextStyleId: (a: number) => applied.find(x => x[0] === a)?.[2] ?? ''
+  });
+  Object.assign(globalThis.figma, {currentPage: (n as unknown as {parent: unknown}).parent});
+  const p = detect(n, settings).props.find(x => x.group === 'Typography' && !x.binding)!;
+  const row = {...p, key: 'k', node: 't', name: 'Label', path: '', status: 'Missing Token', editable: true} as Row;
+  const msg = {type: 'apply' as const, key: 'k', expanded: false};
+  const pending = await bindTextStyle(row, n, {...msg, id: 'S:big'}, settings, () => {});
+  assert.equal(pending?.type, 'confirm');
+  assert.equal(applied.length, 0);
+  assert.equal(await bindTextStyle(row, n, {...msg, id: 'S:same'}, settings, () => {}), null);
+  assert.deepEqual(applied, [[4, 8, 'S:same']]);
+  assert.equal(undo, 1);
+});
+
+const stroke = {type: 'SOLID', color: {r: 0, g: 0, b: 0}, visible: true};
+test('stroke width: uniform, per side, or skipped without a visible stroke', () => {
+  const props = (v: Record<string, unknown>) => detect(fixture(v), settings).props.filter(p => p.group === 'Stroke');
+  assert.deepEqual(props({strokes: [stroke], strokeWeight: 1}).map(p => [p.field, p.value, p.category]),
+      [['strokeWeight', 1, 'Stroke Width']]);
+  const sides = props({strokes: [stroke], strokeWeight: Symbol('mixed'), strokeTopWeight: 1, strokeRightWeight: 0,
+    strokeBottomWeight: 2, strokeLeftWeight: 0});
+  assert.deepEqual(sides.map(p => p.field), ['strokeTopWeight', 'strokeBottomWeight']);
+  assert.equal(props({strokes: [{...stroke, visible: false}], strokeWeight: 1}).length, 0);
+  // A binding reported on all four sides counts as bound.
+  const bound = props({strokes: [stroke], strokeWeight: 1, boundVariables: Object.fromEntries(
+      ['strokeTopWeight', 'strokeRightWeight', 'strokeBottomWeight', 'strokeLeftWeight'].map(f => [f, {id: 'w'}]))});
+  assert.equal(bound[0].binding, 'w');
+});
+test('opacity is checked as a percentage only when it is a decision', () => {
+  const op = (v: Record<string, unknown>) => detect(fixture(v), settings).props.filter(p => p.group === 'Opacity');
+  assert.equal(op({opacity: 1}).length, 0);
+  assert.deepEqual(op({opacity: 0.5}).map(p => [p.value, p.category]), [[50, 'Opacity']]);
+  assert.equal(op({opacity: 1, boundVariables: {opacity: {id: 'o'}}})[0].binding, 'o');
+  assert.equal(formatValue(50, '%'), '50%');
+});
+test('stroke and opacity scopes map to their categories', () => {
+  const p = (category: 'Stroke Width'|'Opacity') => ({...property, category, group: category === 'Opacity' ? 'Opacity' as const : 'Stroke' as const});
+  assert.equal(match(p('Stroke Width'), {...meta, name: 'border/thin', scopes: ['STROKE_FLOAT']}, settings).compatibility, 'compatible');
+  assert.equal(match(p('Opacity'), {...meta, name: 'opacity/muted', scopes: ['OPACITY']}, settings).compatibility, 'compatible');
+  assert.equal(match(p('Opacity'), {...meta, name: 'border/thin', scopes: ['STROKE_FLOAT']}, settings).compatibility, 'incompatible');
+  const s = valueSuggestions.suggest({value: 48, category: 'Opacity'}, [option('muted', 50)]);
+  assert.equal(s[0].explanation, '+2%');
+});
+test('opacity binds a percentage variable without a value-change prompt', async () => {
+  const page = {id: 'page', type: 'PAGE', name: 'P', parent: null};
+  const n = fixture({parent: page, opacity: 0.5, boundVariables: {}, layoutMode: 'NONE', resolvedVariableModes: {sem: 'm'}});
+  const v = {id: 'muted', variableCollectionId: 'sem', valuesByMode: {m: 50}, resolvedType: 'FLOAT', name: 'opacity/muted',
+    scopes: ['OPACITY'], resolveForConsumer: () => ({value: 50})} as unknown as Variable;
+  let undo = 0;
+  Object.assign(globalThis, {figma: {currentPage: page, commitUndo: () => undo++, variables: {
+    getVariableByIdAsync: async () => v, getVariableCollectionByIdAsync: async (key: string) => ({key, defaultModeId: 'm'})}}});
+  Object.assign(n, {setBoundVariable(field: string, x: Variable) { Object.assign(n, {boundVariables: {[field]: alias(x.id)}}); }});
+  const p = detect(n, settings).props.find(x => x.field === 'opacity')!;
+  const row = {...p, key: 'o', node: n.id, name: 'N', path: '', status: 'Missing Token', editable: true} as Row;
+  assert.equal(await bind(row, n, {type: 'apply', key: 'o', id: 'muted', expanded: false}, settings, () => {}), null);
+  assert.equal(n.boundVariables?.opacity?.id, 'muted');
+  assert.equal(undo, 1);
+});
+
+import {buildReport, toCsv, toMarkdown, type PagedRow} from '../src/shared/report';
+function reportRows(): PagedRow[] {
+  const r = (key: string, node: string, status: string, extra: Partial<PagedRow> = {}) =>
+      ({...property, key, node, name: 'L' + node, path: 'Top', status, editable: true, trail: ['top'], page: 'Home', ...extra} as PagedRow);
+  return [
+    r('1', 'a', 'Valid Semantic Token'),
+    r('2', 'a', 'Missing Token', {value: 15}),
+    r('3', 'b', 'Missing Token', {value: 15}),
+    r('4', 'b', 'Primitive Token', {variable: 'space/16'}),
+    r('5', 'c', 'Missing Token', {value: 15, ignored: 'property'}),
+    r('6', 'x', 'Valid Semantic Token', {trail: [], name: 'Other', page: 'Settings'})
+  ];
+}
+test('report aggregates coverage, frames, raw values and primitives', () => {
+  const rep = buildReport({
+    file: 'DS', scope: 'file', pages: 2, layers: 4, unsupported: 0, rows: reportRows(),
+    frames: new Map([['top', 'Feed']]), date: new Date('2026-12-13T00:00:00Z'),
+    suggestions: new Map([['Spacing|15 px', [{id: 'md', name: 'space/md', collection: 'S', value: 16, match: 'approximate', explanation: '+1 px'}]]])
+  });
+  assert.deepEqual([rep.total.valid, rep.total.eligible, rep.total.ignored], [2, 5, 1]);
+  assert.equal(Math.round(rep.total.percentage!), 40);
+  assert.deepEqual(rep.frames.map(f => [f.page, f.frame, Math.round(f.percentage!)]), [['Home', 'Feed', 25], ['Settings', 'Other', 100]]);
+  assert.deepEqual(rep.raw.map(v => [v.value, v.count, v.layers, v.suggestion?.name]), [['15 px', 2, 2, 'space/md']]);
+  assert.deepEqual(rep.primitives, [{variable: 'space/16', count: 1}]);
+  const md = toMarkdown(rep);
+  assert.ok(md.includes('**Coverage 40%**') && md.includes('15 px (Spacing) ×2: nearest space/md (+1 px)'));
+});
+test('csv quotes commas and neutralizes formulas in names', () => {
+  const rows = reportRows().slice(0, 1).map(r => ({...r, name: '=HYPERLINK("x")', path: 'A, B'}));
+  const csv = toCsv(buildReport({file: 'F', scope: 'page', pages: 1, layers: 1, unsupported: 0, rows, frames: new Map()}));
+  const line = csv.split('\n')[1];
+  assert.ok(line.includes('"\'=HYPERLINK(""x"")"') && line.includes('"A, B"'));
+});

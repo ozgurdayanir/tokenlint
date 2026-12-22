@@ -8,7 +8,9 @@ const scopeCategories: Record<string, Category> = {
   WIDTH_HEIGHT: 'Size',
   TEXT_FILL: 'Text Color',
   FRAME_FILL: 'Background Color',
-  STROKE_COLOR: 'Border Color'
+  STROKE_COLOR: 'Border Color',
+  STROKE_FLOAT: 'Stroke Width',
+  OPACITY: 'Opacity'
 };
 export function match(property: Property, variable: Metadata, settings: Settings) {
   const name = variable.name.toLowerCase();
